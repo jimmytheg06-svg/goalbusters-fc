@@ -322,7 +322,8 @@ function normalize(raw, div) {
     while (arr.length < size) arr.push(null);
     groups[L] = arr;
   });
-  const matches = Array.isArray(raw.matches) ? raw.matches.filter((m) => m && m.group && Number.isInteger(m.homeSlot) && Number.isInteger(m.awaySlot)) : [];
+  const rawMatches = Array.isArray(raw.matches) ? raw.matches : (raw.matches && typeof raw.matches === 'object' ? Object.values(raw.matches) : []);
+  const matches = rawMatches.filter((m) => m && m.group && Number.isInteger(m.homeSlot) && Number.isInteger(m.awaySlot));
   const bracketSize = Number.isInteger(raw.bracketSize) ? raw.bracketSize : 0;
   const bracketSlots = Array.isArray(raw.bracketSlots) ? raw.bracketSlots.slice(0, bracketSize) : [];
   while (bracketSlots.length < bracketSize) bracketSlots.push(null);
@@ -437,6 +438,21 @@ async function saveDivision(div, doc) {
   if (!CONFIGURED) { showToast('Not connected to a database yet.'); return; }
   try {
     await rtdb.ref(DB_PATH + '/' + div).set(doc);
+    dbOk = true;
+  } catch (e) {
+    dbOk = false;
+    showToast("Couldn't save — " + (e && e.message ? e.message : 'check your connection'));
+  }
+  renderConnBanner();
+}
+
+// Writes only the given sub-paths (relative to the division root) instead of the
+// whole document, so two organizers editing different matches/slots at the same
+// time can't silently clobber each other's changes.
+async function patchDivision(div, updates) {
+  if (!CONFIGURED) { showToast('Not connected to a database yet.'); return; }
+  try {
+    await rtdb.ref(DB_PATH + '/' + div).update(updates);
     dbOk = true;
   } catch (e) {
     dbOk = false;
@@ -577,12 +593,22 @@ async function placeInGroupSlot(teamId, letter, slotIndex) {
   if (!requireEditable()) return;
   const doc = currentDoc();
   const groups = {};
-  Object.keys(doc.groups).forEach((L) => { groups[L] = doc.groups[L].map((id) => (id === teamId ? null : id)); });
+  const updates = {};
+  Object.keys(doc.groups).forEach((L) => {
+    groups[L] = doc.groups[L].map((id, i) => {
+      if (id === teamId && !(L === letter && i === slotIndex)) {
+        updates['groups/' + L + '/' + i] = null;
+        return null;
+      }
+      return id;
+    });
+  });
   groups[letter][slotIndex] = teamId;
+  updates['groups/' + letter + '/' + slotIndex] = teamId;
   const newDoc = { ...doc, groups };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  await patchDivision(active, updates);
 }
 
 async function swapGroupSlots(letter, i, j) {
@@ -596,7 +622,10 @@ async function swapGroupSlots(letter, i, j) {
   const newDoc = { ...doc, groups };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  const updates = {};
+  updates['groups/' + letter + '/' + i] = arr[i];
+  updates['groups/' + letter + '/' + j] = arr[j];
+  await patchDivision(active, updates);
 }
 
 async function clearGroupSlot(letter, slotIndex) {
@@ -609,7 +638,7 @@ async function clearGroupSlot(letter, slotIndex) {
   const newDoc = { ...doc, groups };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  await patchDivision(active, { ['groups/' + letter + '/' + slotIndex]: null });
 }
 
 async function addMatch(letter, homeSlot, awaySlot, time, field) {
@@ -619,7 +648,7 @@ async function addMatch(letter, homeSlot, awaySlot, time, field) {
   const newDoc = { ...doc, matches: [...doc.matches, m] };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  await patchDivision(active, { ['matches/' + m.id]: m });
 }
 
 async function saveMatch(matchId, patch) {
@@ -629,7 +658,9 @@ async function saveMatch(matchId, patch) {
   const newDoc = { ...doc, matches };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  const updates = {};
+  Object.keys(patch).forEach((k) => { updates['matches/' + matchId + '/' + k] = patch[k]; });
+  await patchDivision(active, updates);
 }
 
 async function removeMatch(matchId) {
@@ -638,7 +669,7 @@ async function removeMatch(matchId) {
   const newDoc = { ...doc, matches: doc.matches.filter((m) => m.id !== matchId) };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  await patchDivision(active, { ['matches/' + matchId]: null });
 }
 
 function openAddFixtureModal(letter) {
@@ -708,7 +739,7 @@ async function placeInSlot(teamId, slotIndex) {
   const newDoc = { ...doc, bracketSlots, bracketScores: {} };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  await patchDivision(active, { bracketSlots, bracketScores: null });
 }
 
 async function clearSlot(slotIndex) {
@@ -719,7 +750,7 @@ async function clearSlot(slotIndex) {
   const newDoc = { ...doc, bracketSlots, bracketScores: {} };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  await patchDivision(active, { bracketSlots, bracketScores: null });
 }
 
 function roundTeams(doc, round) {
@@ -750,7 +781,9 @@ async function saveMatchScore(round, matchIndex, homeId, awayId, homeScore, away
   const newDoc = { ...doc, bracketScores };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  const updates = { ['bracketScores/' + key]: bracketScores[key] };
+  downstreamKeys(round, matchIndex, doc.bracketSize).forEach((k) => { updates['bracketScores/' + k] = null; });
+  await patchDivision(active, updates);
 }
 
 async function setWinnerOverride(round, matchIndex, winnerId) {
@@ -764,18 +797,25 @@ async function setWinnerOverride(round, matchIndex, winnerId) {
   const newDoc = { ...doc, bracketScores };
   data[active] = newDoc;
   renderMain();
-  await saveDivision(active, newDoc);
+  const updates = { ['bracketScores/' + key]: bracketScores[key] };
+  downstreamKeys(round, matchIndex, doc.bracketSize).forEach((k) => { updates['bracketScores/' + k] = null; });
+  await patchDivision(active, updates);
 }
 
-function clearDownstream(bracketScores, round, matchIndex, bracketSize) {
+function downstreamKeys(round, matchIndex, bracketSize) {
   const rounds = totalRounds(bracketSize);
+  const keys = [];
   let r = round + 1, m = Math.floor(matchIndex / 2);
   while (r < rounds) {
-    const key = 'r' + r + 'm' + m;
-    delete bracketScores[key];
+    keys.push('r' + r + 'm' + m);
     m = Math.floor(m / 2);
     r++;
   }
+  return keys;
+}
+
+function clearDownstream(bracketScores, round, matchIndex, bracketSize) {
+  downstreamKeys(round, matchIndex, bracketSize).forEach((k) => { delete bracketScores[k]; });
 }
 
 function fillFromGroupWinners() {
@@ -801,7 +841,7 @@ function fillFromGroupWinners() {
   const newDoc = { ...doc, bracketSlots: seeds, bracketScores: {} };
   data[active] = newDoc;
   renderMain();
-  saveDivision(active, newDoc);
+  patchDivision(active, { bracketSlots: seeds, bracketScores: null });
   showToast('Bracket filled from group standings');
 }
 
