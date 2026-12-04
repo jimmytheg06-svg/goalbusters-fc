@@ -1263,6 +1263,14 @@ function renderBracketPanel(el, doc) {
     note.className = 'muted';
     note.textContent = plan.bracketSize + '-team knockout bracket, published below so every club can see the format before the draw — seeds itself in from group standings as each group finishes, no manual draw needed.';
     panel.appendChild(note);
+    if (plan.type === '35plus') {
+      const [gX, gY, gZ] = groupLetters(3, '35plus');
+      const explainer = document.createElement('p');
+      explainer.className = 'muted';
+      explainer.style.fontSize = '0.82rem';
+      explainer.textContent = 'Why a runner-up might skip a group winner: all 3 group winners advance automatically, plus the single best-performing runner-up across the three groups (compared by points, then goal difference, then goals scored — each per game played, since the groups aren\'t all the same size). To keep it fair, if that best runner-up comes from Group ' + gX + ', Group ' + gX + '\'s winner instead faces Group ' + gZ + '\'s winner in the semifinal — so nobody meets a team from their own group again right away.';
+      panel.appendChild(explainer);
+    }
     if (editable && needsInit) {
       const initBtn = document.createElement('button');
       initBtn.className = 'btn primary';
