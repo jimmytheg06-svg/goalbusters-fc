@@ -923,7 +923,11 @@ function renderGroupsPanel(el, doc) {
       '<input type="text" id="groupSizesInput" placeholder="e.g. 4,4,3" value="' + defaultSizes + '" style="width:110px">' +
       '<button class="btn primary" id="setGroupsBtn">Set groups</button>';
     panel.appendChild(setupRow);
-    panel.innerHTML += '<p class="muted" style="margin-top:8px">List one slot count per group, in order (Group A, B, C…) — e.g. "4,4,3" for groups of 4, 4 and 3. Fixtures are scheduled by position (A1, A2…) so they\'re ready before the draw — once a team fills a position, every fixture using it updates automatically.</p>';
+    const hint = document.createElement('p');
+    hint.className = 'muted';
+    hint.style.marginTop = '8px';
+    hint.textContent = 'List one slot count per group, in order (Group A, B, C…) — e.g. "4,4,3" for groups of 4, 4 and 3. Fixtures are scheduled by position (A1, A2…) so they\'re ready before the draw — once a team fills a position, every fixture using it updates automatically.';
+    panel.appendChild(hint);
     setupRow.querySelector('#setGroupsBtn').onclick = () => {
       const n = parseInt(document.getElementById('groupCountInput').value, 10);
       const sizes = document.getElementById('groupSizesInput').value.split(',').map((s) => parseInt(s.trim(), 10));
