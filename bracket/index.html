@@ -295,6 +295,24 @@ const DIVISION_ALPHABETS = {
   '40plus': 'XYZ',
 };
 
+// Knockout seeding, straight from the tournament's published format: which group
+// position feeds which Round 1 slot. Each pair is [group, rank, group, rank] for
+// one match, rank 0 = group winner, rank 1 = runner-up. Only takes effect once the
+// division actually has the matching number of groups; otherwise the bracket falls
+// back to the original manual drag-and-drop / "Fill from Group Winners" flow.
+const KNOCKOUT_PLANS = {
+  open: { bracketSize: 8, requiredGroupCount: 4, pairs: [
+    ['A', 0, 'B', 1], // QF1: 1st A vs 2nd B
+    ['C', 0, 'D', 1], // QF2: 1st C vs 2nd D
+    ['B', 0, 'A', 1], // QF3: 1st B vs 2nd A
+    ['D', 0, 'C', 1], // QF4: 1st D vs 2nd C
+  ] },
+  '40plus': { bracketSize: 4, requiredGroupCount: 2, pairs: [
+    ['X', 0, 'Y', 1], // SF1: 1st X vs 2nd Y
+    ['Y', 0, 'X', 1], // SF2: 1st Y vs 2nd X
+  ] },
+};
+
 const DEFAULT_TEAMS = {
   open: ['GoalBuster FC','Dallas Gurkhas','Khukuri FC','Royal Nepal FC','Rukum Youth FC','Jhapa XI FC','Mango FC','Nepal Dallas FC','Panda FC','Local Euless Football Toli','Machhapuchhre FC'],
   '35plus': ['DFW Himalayas FC','Houston Cobras','GoalBuster FC','Metro FC','Dallas Gurkhas','Euless Royal FC','FortWorth Rising Star','Euless United','Brothers FC','Irving Nepal','D-Town FC'],
@@ -566,6 +584,79 @@ function computeStandings(doc, letter) {
   return rows;
 }
 
+// A group is "done" once every match in it has both scores in — only then is its
+// standings table meaningful enough to feed the knockout bracket.
+function groupIsComplete(doc, letter) {
+  const size = doc.groupSizes[letter] || 0;
+  if (size < 2) return false;
+  const needed = size * (size - 1) / 2;
+  const played = doc.matches.filter((m) => m.group === letter && m.homeScore != null && m.awayScore != null).length;
+  return played >= needed;
+}
+
+function groupRank(doc, letter, rank) {
+  if (!groupIsComplete(doc, letter)) return null;
+  const rows = computeStandings(doc, letter);
+  return rows[rank] ? rows[rank].teamId : null;
+}
+
+// Which knockout plan (if any) applies right now, based on the division and how
+// many groups it's actually split into.
+function getKnockoutPlan(doc) {
+  const plan = KNOCKOUT_PLANS[active];
+  if (plan && doc.groupCount === plan.requiredGroupCount) return plan;
+  if (active === '35plus' && doc.groupCount === 3) return { type: '35plus', bracketSize: 4, requiredGroupCount: 3 };
+  return null;
+}
+
+function computePlanSeeds(doc, plan) {
+  const seeds = [];
+  plan.pairs.forEach(([g1, r1, g2, r2]) => {
+    seeds.push(groupRank(doc, g1, r1));
+    seeds.push(groupRank(doc, g2, r2));
+  });
+  return seeds;
+}
+
+// 35+ semifinals: the 3 group winners plus only the single best-performing
+// runner-up (compared per-game, since the groups aren't all the same size) go
+// through, with one rematch-avoidance rule — if the best runner-up came from the
+// first group, that group's winner is paired against the third group's winner
+// instead (so they don't face a team they already beat in the group stage).
+function compute35PlusKnockoutSeeds(doc) {
+  const groups = groupLetters(3, '35plus');
+  if (groups.length !== 3 || !groups.every((g) => groupIsComplete(doc, g))) return [null, null, null, null];
+  const [X, Y, Z] = groups;
+  const standings = {}; groups.forEach((g) => { standings[g] = computeStandings(doc, g); });
+  const winner = (g) => (standings[g][0] ? standings[g][0].teamId : null);
+  const perGame = (r) => (r && r.pl > 0 ? { pts: r.pts / r.pl, gd: r.gd / r.pl, gf: r.gf / r.pl } : { pts: -1, gd: -1, gf: -1 });
+  const candidates = groups.map((g) => ({ group: g, row: standings[g][1] })).filter((c) => c.row);
+  let best = candidates[0];
+  candidates.forEach((c) => {
+    const a = perGame(c.row), b = perGame(best.row);
+    if (a.pts > b.pts || (a.pts === b.pts && a.gd > b.gd) || (a.pts === b.pts && a.gd === b.gd && a.gf > b.gf)) best = c;
+  });
+  if (!best) return [null, null, null, null];
+  const bestRunnerUpId = best.row.teamId;
+  if (best.group === X) return [winner(X), winner(Z), winner(Y), bestRunnerUpId];
+  return [winner(X), bestRunnerUpId, winner(Y), winner(Z)];
+}
+
+// Friendly placeholder text for a Round 1 slot that hasn't resolved to a real team
+// yet (its group isn't finished), parallel to the seeds array above.
+function roundZeroLabels(doc, plan) {
+  if (plan.type === '35plus') {
+    const [X, Y, Z] = groupLetters(3, '35plus');
+    return ['Group ' + X + ' Winner', 'Best Runner-up', 'Group ' + Y + ' Winner', 'Group ' + Z + ' Winner'];
+  }
+  const labels = [];
+  plan.pairs.forEach(([g1, r1, g2, r2]) => {
+    labels.push('Group ' + g1 + ' ' + (r1 === 0 ? 'Winner' : 'Runner-up'));
+    labels.push('Group ' + g2 + ' ' + (r2 === 0 ? 'Winner' : 'Runner-up'));
+  });
+  return labels;
+}
+
 function shuffled(arr) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -786,7 +877,11 @@ async function clearSlot(slotIndex) {
 }
 
 function roundTeams(doc, round) {
-  if (round === 0) return doc.bracketSlots.slice();
+  if (round === 0) {
+    const plan = getKnockoutPlan(doc);
+    if (plan) return plan.type === '35plus' ? compute35PlusKnockoutSeeds(doc) : computePlanSeeds(doc, plan);
+    return doc.bracketSlots.slice();
+  }
   const prev = roundTeams(doc, round - 1);
   const result = [];
   for (let i = 0; i < prev.length / 2; i++) {
@@ -1105,10 +1200,26 @@ function makeTeamChip(t, onRemove) {
 }
 
 function renderBracketPanel(el, doc) {
+  const plan = getKnockoutPlan(doc);
   const panel = document.createElement('div');
   panel.className = 'panel';
   panel.innerHTML = '<h2>Set Up Bracket</h2>';
-  if (editable) {
+  if (plan) {
+    const needsInit = doc.bracketSize !== plan.bracketSize;
+    const note = document.createElement('p');
+    note.className = 'muted';
+    note.textContent = plan.bracketSize + '-team knockout bracket, seeded automatically from group standings as each group finishes — no manual draw needed.';
+    panel.appendChild(note);
+    if (editable && needsInit) {
+      const initBtn = document.createElement('button');
+      initBtn.className = 'btn primary';
+      initBtn.textContent = 'Initialize bracket (' + plan.bracketSize + ' teams)';
+      initBtn.onclick = () => setBracketSize(plan.bracketSize);
+      panel.appendChild(initBtn);
+    }
+    el.appendChild(panel);
+    if (needsInit) return;
+  } else if (editable) {
     const row = document.createElement('div');
     row.className = 'setup-row';
     row.innerHTML =
@@ -1117,12 +1228,13 @@ function renderBracketPanel(el, doc) {
       '<button class="btn primary" id="setBracketBtn">Set size</button>' +
       '<button class="btn gold" id="fillWinnersBtn">Fill from Group Winners</button>';
     panel.appendChild(row);
+    el.appendChild(panel);
     row.querySelector('#setBracketBtn').onclick = () => setBracketSize(parseInt(document.getElementById('bracketSizeSel').value, 10));
     row.querySelector('#fillWinnersBtn').onclick = fillFromGroupWinners;
   } else {
     panel.innerHTML += '<div class="muted">' + (doc.bracketSize || 'No') + ' team bracket — sign in to change.</div>';
+    el.appendChild(panel);
   }
-  el.appendChild(panel);
 
   if (doc.bracketSize === 0) {
     const empty = document.createElement('div');
@@ -1134,10 +1246,10 @@ function renderBracketPanel(el, doc) {
 
   const byId = {};
   doc.teams.forEach((t) => { byId[t.id] = t; });
-  const placed = new Set(doc.bracketSlots.filter(Boolean));
-  const unplaced = doc.teams.filter((t) => !placed.has(t.id));
 
-  if (editable) {
+  if (!plan && editable) {
+    const placed = new Set(doc.bracketSlots.filter(Boolean));
+    const unplaced = doc.teams.filter((t) => !placed.has(t.id));
     const poolPanel = document.createElement('div');
     poolPanel.className = 'panel';
     poolPanel.innerHTML = '<h2>Unplaced Teams — drag into Round 1</h2>';
@@ -1178,6 +1290,7 @@ function renderBracketPanel(el, doc) {
     return names;
   };
   const names = roundNames(rounds);
+  const zeroLabels = plan ? roundZeroLabels(doc, plan) : null;
 
   for (let r = 0; r < rounds; r++) {
     const col = document.createElement('div');
@@ -1185,7 +1298,9 @@ function renderBracketPanel(el, doc) {
     const h4 = document.createElement('h4'); h4.textContent = names[r]; col.appendChild(h4);
     const teamsIn = roundTeams(doc, r);
     for (let m = 0; m < teamsIn.length / 2; m++) {
-      col.appendChild(makeMatchCard(doc, byId, r, m, teamsIn[2 * m], teamsIn[2 * m + 1]));
+      const seeded = r === 0 && !!plan;
+      const labels = seeded ? [zeroLabels[2 * m], zeroLabels[2 * m + 1]] : null;
+      col.appendChild(makeMatchCard(doc, byId, r, m, teamsIn[2 * m], teamsIn[2 * m + 1], seeded, labels));
     }
     cols.appendChild(col);
   }
@@ -1208,13 +1323,13 @@ function renderBracketPanel(el, doc) {
   el.appendChild(bracketPanel);
 }
 
-function makeMatchCard(doc, byId, round, matchIndex, homeId, awayId) {
+function makeMatchCard(doc, byId, round, matchIndex, homeId, awayId, seeded, labels) {
   const card = document.createElement('div');
   card.className = 'match-card';
   const key = 'r' + round + 'm' + matchIndex;
   const rec = doc.bracketScores[key] || { homeScore: null, awayScore: null, winnerId: null };
 
-  if (round === 0 && editable) {
+  if (round === 0 && editable && !seeded) {
     card.classList.add('drop-target');
     const slotIndex = matchIndex * 2;
     const slotIndex2 = matchIndex * 2 + 1;
@@ -1235,16 +1350,17 @@ function makeMatchCard(doc, byId, round, matchIndex, homeId, awayId) {
     row.className = 'match-row' + (rec.winnerId && teamId === rec.winnerId ? ' winner' : (rec.winnerId && teamId && teamId !== rec.winnerId ? ' loser' : ''));
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = teamId ? (byId[teamId] ? byId[teamId].name : '?') : '— empty —';
+    name.textContent = teamId ? (byId[teamId] ? byId[teamId].name : '?') : (labels ? labels[isHome ? 0 : 1] : '— empty —');
+    if (!teamId && labels) name.style.fontStyle = 'italic';
     row.appendChild(name);
     if (teamId) {
       const input = document.createElement('input');
       input.type = 'number'; input.min = '0';
       input.value = (isHome ? rec.homeScore : rec.awayScore) ?? '';
       input.dataset.role = isHome ? 'home' : 'away';
-      input.disabled = !editable;
+      input.disabled = !editable || !homeId || !awayId;
       row.appendChild(input);
-      if (round === 0 && editable) {
+      if (round === 0 && editable && !seeded) {
         const rm = document.createElement('button');
         rm.className = 'x'; rm.title = 'Clear slot'; rm.textContent = '✕'; rm.style.marginLeft = '4px';
         rm.style.border = 'none'; rm.style.background = 'transparent'; rm.style.color = 'var(--steel)'; rm.style.cursor = 'pointer';
@@ -1256,7 +1372,7 @@ function makeMatchCard(doc, byId, round, matchIndex, homeId, awayId) {
   };
 
   if (!homeId && !awayId) {
-    card.innerHTML = '<div class="match-empty">Waiting for teams</div>';
+    card.innerHTML = '<div class="match-empty">' + (labels ? esc(labels[0]) + ' vs ' + esc(labels[1]) : 'Waiting for teams') + '</div>';
     return card;
   }
 
