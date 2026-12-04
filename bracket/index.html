@@ -203,6 +203,20 @@
   .match-row.winner .name { color: var(--win); }
   .match-row.loser .name { text-decoration: line-through; color: var(--steel); }
   .match-row input[type=number] { width: 42px; text-align: center; padding: 4px; border-radius: 6px; border: 1px solid var(--border); background: var(--navy-dark); color: var(--heading); }
+  .score-stepper { display: flex; align-items: center; gap: 6px; }
+  .score-stepper input[type=number] {
+    width: 54px; font-size: 1.25rem; font-weight: 800; padding: 6px 2px;
+    -moz-appearance: textfield;
+  }
+  .score-stepper input[type=number]::-webkit-inner-spin-button,
+  .score-stepper input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .step-btn {
+    width: 44px; height: 44px; flex-shrink: 0; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--heading); font-size: 1.4rem; font-weight: 800; line-height: 1;
+    cursor: pointer; display: flex; align-items: center; justify-content: center; touch-action: manipulation;
+  }
+  .step-btn:active { background: var(--gold); color: var(--navy-dark); border-color: var(--gold); }
+  .step-btn:disabled { opacity: 0.35; cursor: default; }
   .match-empty { color: var(--steel); font-size: 0.85rem; font-style: italic; text-align: center; padding: 10px 0; }
   .match-actions { display: flex; gap: 6px; margin-top: 6px; justify-content: flex-end; }
   .fixture-meta {
@@ -390,6 +404,32 @@ function esc(s) {
   const d = document.createElement('div');
   d.textContent = s == null ? '' : String(s);
   return d.innerHTML;
+}
+
+// Wraps a <input type=number> score field with big, thumb-friendly +/- buttons —
+// built for entering scores on a phone at the field, not typing on a tiny keyboard.
+// The input itself is left fully in place (same value, same disabled state, same
+// querySelector shape callers already rely on), so this is purely cosmetic/interactive.
+function makeScoreStepper(input) {
+  const wrap = document.createElement('div');
+  wrap.className = 'score-stepper';
+  const step = (delta) => () => {
+    const cur = input.value === '' ? 0 : parseInt(input.value, 10);
+    input.value = String(Math.max(0, cur + delta));
+  };
+  const minus = document.createElement('button');
+  minus.type = 'button'; minus.className = 'step-btn'; minus.textContent = '−';
+  minus.setAttribute('aria-label', 'Decrease score'); minus.disabled = input.disabled;
+  minus.onclick = step(-1);
+  const plus = document.createElement('button');
+  plus.type = 'button'; plus.className = 'step-btn'; plus.textContent = '+';
+  plus.setAttribute('aria-label', 'Increase score'); plus.disabled = input.disabled;
+  plus.onclick = step(1);
+  input.inputMode = 'numeric';
+  wrap.appendChild(minus);
+  wrap.appendChild(input);
+  wrap.appendChild(plus);
+  return wrap;
 }
 
 function showToast(msg) {
@@ -1359,7 +1399,7 @@ function makeMatchCard(doc, byId, round, matchIndex, homeId, awayId, seeded, lab
       input.value = (isHome ? rec.homeScore : rec.awayScore) ?? '';
       input.dataset.role = isHome ? 'home' : 'away';
       input.disabled = !editable || !homeId || !awayId;
-      row.appendChild(input);
+      row.appendChild(makeScoreStepper(input));
       if (round === 0 && editable && !seeded) {
         const rm = document.createElement('button');
         rm.className = 'x'; rm.title = 'Clear slot'; rm.textContent = '✕'; rm.style.marginLeft = '4px';
@@ -1462,7 +1502,7 @@ function makeFixtureCard(doc, letter, m) {
     input.type = 'number'; input.min = '0';
     input.value = score ?? '';
     input.disabled = !editable || !team;
-    row.appendChild(input);
+    row.appendChild(makeScoreStepper(input));
     return row;
   };
   card.appendChild(makeRow(homeTeam, m.homeScore));
