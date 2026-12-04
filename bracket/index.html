@@ -188,6 +188,16 @@
   .match-row input[type=number] { width: 42px; text-align: center; padding: 4px; border-radius: 6px; border: 1px solid var(--border); background: var(--navy-dark); color: var(--heading); }
   .match-empty { color: var(--steel); font-size: 0.85rem; font-style: italic; text-align: center; padding: 10px 0; }
   .match-actions { display: flex; gap: 6px; margin-top: 6px; justify-content: flex-end; }
+  .fixture-meta {
+    font-size: 0.76rem; color: var(--gold); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em;
+    margin-bottom: 8px; display: flex; gap: 6px; align-items: center;
+  }
+  .fixture-meta input.fx-time { width: 115px; }
+  .fixture-meta input.fx-field { width: 64px; }
+  .fixture-meta input {
+    padding: 5px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--navy-dark);
+    color: var(--heading); font-size: 0.78rem; font-weight: 600; text-transform: none;
+  }
   .pk-row { display: flex; gap: 6px; margin-top: 4px; }
   .champion-box {
     background: linear-gradient(160deg, rgba(199,154,82,0.22), rgba(199,154,82,0.05));
@@ -334,6 +344,14 @@ function initials(name) {
   return name.trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 3).toUpperCase();
 }
 
+function fmtTime(t) {
+  if (!t) return '';
+  const [h, m] = t.split(':').map(Number);
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return h12 + ':' + String(m).padStart(2, '0') + ' ' + ampm;
+}
+
 function renderConnBanner() {
   const el = document.getElementById('connBanner');
   el.innerHTML = '';
@@ -456,7 +474,7 @@ function computeStandings(doc, letter) {
   const byId = {};
   doc.teams.forEach((t) => { byId[t.id] = t; });
   ids.forEach((id) => { if (byId[id]) table[id] = { teamId: id, name: byId[id].name, pl: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 }; });
-  doc.matches.filter((m) => m.group === letter).forEach((m) => {
+  doc.matches.filter((m) => m.group === letter && m.homeScore != null && m.awayScore != null).forEach((m) => {
     const h = table[m.homeId], a = table[m.awayId];
     if (!h || !a) return;
     h.pl++; a.pl++;
@@ -550,11 +568,21 @@ async function removeFromGroup(teamId) {
   await saveDivision(active, newDoc);
 }
 
-async function addMatch(letter, homeId, awayId, homeScore, awayScore) {
+async function addMatch(letter, homeId, awayId, time, field) {
   if (!requireEditable()) return;
   const doc = currentDoc();
-  const m = { id: uid(), group: letter, homeId, awayId, homeScore, awayScore };
+  const m = { id: uid(), group: letter, homeId, awayId, time: time || null, field: field || null, homeScore: null, awayScore: null };
   const newDoc = { ...doc, matches: [...doc.matches, m] };
+  data[active] = newDoc;
+  renderMain();
+  await saveDivision(active, newDoc);
+}
+
+async function saveMatch(matchId, patch) {
+  if (!requireEditable()) return;
+  const doc = currentDoc();
+  const matches = doc.matches.map((m) => (m.id === matchId ? { ...m, ...patch } : m));
+  const newDoc = { ...doc, matches };
   data[active] = newDoc;
   renderMain();
   await saveDivision(active, newDoc);
@@ -567,6 +595,47 @@ async function removeMatch(matchId) {
   data[active] = newDoc;
   renderMain();
   await saveDivision(active, newDoc);
+}
+
+function openAddFixtureModal(letter) {
+  const doc = currentDoc();
+  const members = doc.groups[letter] || [];
+  const byId = {};
+  doc.teams.forEach((t) => { byId[t.id] = t; });
+  const opts = members.map((id) => '<option value="' + id + '">' + esc(byId[id].name) + '</option>').join('');
+  const root = document.getElementById('modalRoot');
+  root.innerHTML = '';
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML =
+    '<div class="card">' +
+      '<h3>Schedule a fixture — Group ' + letter + '</h3>' +
+      '<p>Score is optional — add it now, or come back and fill it in after the match.</p>' +
+      '<div class="field"><label>Home team</label><select id="fxHome"><option value="">Choose…</option>' + opts + '</select></div>' +
+      '<div class="field"><label>Away team</label><select id="fxAway"><option value="">Choose…</option>' + opts + '</select></div>' +
+      '<div class="field" style="display:flex;gap:10px;">' +
+        '<div style="flex:1"><label style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--steel);margin-bottom:6px;">Time</label><input type="time" id="fxTime" style="width:100%;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:var(--navy-dark);color:var(--heading);"></div>' +
+        '<div style="flex:1"><label style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--steel);margin-bottom:6px;">Field</label><input type="number" id="fxField" min="1" style="width:100%;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:var(--navy-dark);color:var(--heading);"></div>' +
+      '</div>' +
+      '<div class="row">' +
+        '<button class="btn ghost" id="fxCancel">Cancel</button>' +
+        '<button class="btn primary" id="fxSave">Schedule</button>' +
+      '</div>' +
+    '</div>';
+  root.appendChild(overlay);
+  overlay.querySelectorAll('.field select, .field input').forEach((el) => { el.style.width = el.style.width || '100%'; el.style.marginTop = '0'; if (el.tagName === 'SELECT') { el.style.padding = '9px 10px'; el.style.borderRadius = '8px'; el.style.border = '1px solid var(--border)'; el.style.background = 'var(--navy-dark)'; el.style.color = 'var(--heading)'; } });
+  overlay.querySelector('#fxCancel').onclick = () => { root.innerHTML = ''; };
+  overlay.querySelector('#fxSave').onclick = () => {
+    const home = document.getElementById('fxHome').value;
+    const away = document.getElementById('fxAway').value;
+    const time = document.getElementById('fxTime').value;
+    const field = document.getElementById('fxField').value ? parseInt(document.getElementById('fxField').value, 10) : null;
+    if (!home || !away) { showToast('Pick both teams'); return; }
+    if (home === away) { showToast('Pick two different teams'); return; }
+    root.innerHTML = '';
+    addMatch(letter, home, away, time, field);
+  };
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) root.innerHTML = ''; });
 }
 
 // ---------- Bracket actions ----------
@@ -622,7 +691,7 @@ function roundTeams(doc, round) {
 
 function totalRounds(bracketSize) { return bracketSize > 0 ? Math.log2(bracketSize) : 0; }
 
-async function saveMatchScore(round, matchIndex, homeId, awayId, homeScore, awayScore) {
+async function saveMatchScore(round, matchIndex, homeId, awayId, homeScore, awayScore, time, field) {
   if (!requireEditable()) return;
   const doc = currentDoc();
   let winnerId = null;
@@ -632,7 +701,7 @@ async function saveMatchScore(round, matchIndex, homeId, awayId, homeScore, away
   }
   const key = 'r' + round + 'm' + matchIndex;
   const bracketScores = { ...doc.bracketScores };
-  bracketScores[key] = { homeScore, awayScore, winnerId };
+  bracketScores[key] = { homeScore, awayScore, winnerId, time: time || null, field: field || null };
   clearDownstream(bracketScores, round, matchIndex, doc.bracketSize);
   const newDoc = { ...doc, bracketScores };
   data[active] = newDoc;
@@ -832,50 +901,22 @@ function renderGroupsPanel(el, doc) {
       }
 
       if (editable && members.length >= 2) {
-        const form = document.createElement('div');
-        form.className = 'fixture-form';
-        const byIdLocal = {};
-        doc.teams.forEach((t) => { byIdLocal[t.id] = t; });
-        const opts = members.map((id) => '<option value="' + id + '">' + esc(byIdLocal[id].name) + '</option>').join('');
-        form.innerHTML =
-          '<select id="homeSel-' + L + '"><option value="">Home team</option>' + opts + '</select>' +
-          '<input type="number" id="homeScore-' + L + '" placeholder="0" min="0">' +
-          '<span>–</span>' +
-          '<input type="number" id="awayScore-' + L + '" placeholder="0" min="0">' +
-          '<select id="awaySel-' + L + '"><option value="">Away team</option>' + opts + '</select>' +
-          '<button class="btn primary small" id="addMatchBtn-' + L + '">+ Add result</button>';
-        sPanel.appendChild(form);
-        form.querySelector('#addMatchBtn-' + L).onclick = () => {
-          const home = document.getElementById('homeSel-' + L).value;
-          const away = document.getElementById('awaySel-' + L).value;
-          const hs = document.getElementById('homeScore-' + L).value;
-          const as = document.getElementById('awayScore-' + L).value;
-          if (!home || !away) { showToast('Pick both teams'); return; }
-          if (home === away) { showToast('Pick two different teams'); return; }
-          if (hs === '' || as === '') { showToast('Enter both scores'); return; }
-          addMatch(L, home, away, parseInt(hs, 10), parseInt(as, 10));
-        };
+        const schedBtn = document.createElement('button');
+        schedBtn.className = 'btn gold small';
+        schedBtn.style.marginBottom = '12px';
+        schedBtn.textContent = '+ Schedule a fixture';
+        schedBtn.onclick = () => openAddFixtureModal(L);
+        sPanel.appendChild(schedBtn);
       }
 
+      const byIdLocal2 = {};
+      doc.teams.forEach((t) => { byIdLocal2[t.id] = t; });
       const matches = doc.matches.filter((m) => m.group === L);
       if (matches.length) {
-        const byIdLocal2 = {};
-        doc.teams.forEach((t) => { byIdLocal2[t.id] = t; });
-        const list = document.createElement('div');
-        list.className = 'fixture-list';
-        matches.forEach((m) => {
-          const row = document.createElement('div');
-          row.className = 'fixture-row';
-          row.innerHTML = '<span>' + esc(byIdLocal2[m.homeId] ? byIdLocal2[m.homeId].name : '?') + ' ' + m.homeScore + ' – ' + m.awayScore + ' ' + esc(byIdLocal2[m.awayId] ? byIdLocal2[m.awayId].name : '?') + '</span>';
-          if (editable) {
-            const x = document.createElement('button');
-            x.className = 'x'; x.textContent = '✕'; x.title = 'Remove result';
-            x.onclick = () => removeMatch(m.id);
-            row.appendChild(x);
-          }
-          list.appendChild(row);
-        });
-        sPanel.appendChild(list);
+        const fixGrid = document.createElement('div');
+        fixGrid.className = 'groups-grid';
+        matches.forEach((m) => fixGrid.appendChild(makeFixtureCard(m, byIdLocal2)));
+        sPanel.appendChild(fixGrid);
       }
       rightCol.appendChild(sPanel);
     });
@@ -1062,6 +1103,20 @@ function makeMatchCard(doc, byId, round, matchIndex, homeId, awayId) {
     return card;
   }
 
+  const meta = document.createElement('div');
+  meta.className = 'fixture-meta';
+  if (homeId && awayId && editable) {
+    meta.innerHTML =
+      '<input type="time" class="fx-time" value="' + (rec.time || '') + '">' +
+      '<input type="number" class="fx-field" min="1" placeholder="Field" value="' + (rec.field || '') + '">';
+  } else if (homeId && awayId) {
+    const bits = [];
+    if (rec.time) bits.push(fmtTime(rec.time));
+    if (rec.field) bits.push('Field ' + rec.field);
+    if (bits.length) meta.textContent = bits.join(' · ');
+  }
+  if (meta.innerHTML || meta.textContent) card.appendChild(meta);
+
   card.appendChild(makeRow(homeId, true));
   card.appendChild(makeRow(awayId, false));
 
@@ -1070,12 +1125,14 @@ function makeMatchCard(doc, byId, round, matchIndex, homeId, awayId) {
     actions.className = 'match-actions';
     const saveBtn = document.createElement('button');
     saveBtn.className = 'btn primary small';
-    saveBtn.textContent = 'Save score';
+    saveBtn.textContent = 'Save';
     saveBtn.onclick = () => {
-      const inputs = card.querySelectorAll('input[type=number]');
+      const inputs = card.querySelectorAll('.match-row input[type=number]');
       const h = inputs[0].value === '' ? null : parseInt(inputs[0].value, 10);
       const a = inputs[1].value === '' ? null : parseInt(inputs[1].value, 10);
-      saveMatchScore(round, matchIndex, homeId, awayId, h, a);
+      const time = card.querySelector('.fx-time').value || null;
+      const field = card.querySelector('.fx-field').value ? parseInt(card.querySelector('.fx-field').value, 10) : null;
+      saveMatchScore(round, matchIndex, homeId, awayId, h, a, time, field);
     };
     actions.appendChild(saveBtn);
     card.appendChild(actions);
@@ -1090,6 +1147,71 @@ function makeMatchCard(doc, byId, round, matchIndex, homeId, awayId) {
       pk.appendChild(b1); pk.appendChild(b2);
       card.appendChild(pk);
     }
+  }
+
+  return card;
+}
+
+function makeFixtureCard(m, byId) {
+  const card = document.createElement('div');
+  card.className = 'match-card';
+
+  const meta = document.createElement('div');
+  meta.className = 'fixture-meta';
+  if (editable) {
+    meta.innerHTML =
+      '<input type="time" class="fx-time" value="' + (m.time || '') + '">' +
+      '<input type="number" class="fx-field" min="1" placeholder="Field" value="' + (m.field || '') + '">';
+  } else {
+    const bits = [];
+    if (m.time) bits.push(fmtTime(m.time));
+    if (m.field) bits.push('Field ' + m.field);
+    meta.textContent = bits.length ? bits.join(' · ') : 'Time TBD';
+  }
+  card.appendChild(meta);
+
+  const homeTeam = byId[m.homeId], awayTeam = byId[m.awayId];
+  const winner = (m.homeScore != null && m.awayScore != null && m.homeScore !== m.awayScore)
+    ? (m.homeScore > m.awayScore ? m.homeId : m.awayId) : null;
+
+  const makeRow = (teamId, score) => {
+    const row = document.createElement('div');
+    row.className = 'match-row' + (winner && teamId === winner ? ' winner' : (winner && teamId !== winner ? ' loser' : ''));
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = byId[teamId] ? byId[teamId].name : '?';
+    row.appendChild(name);
+    const input = document.createElement('input');
+    input.type = 'number'; input.min = '0';
+    input.value = score ?? '';
+    input.disabled = !editable;
+    row.appendChild(input);
+    return row;
+  };
+  card.appendChild(makeRow(m.homeId, m.homeScore));
+  card.appendChild(makeRow(m.awayId, m.awayScore));
+
+  if (editable) {
+    const actions = document.createElement('div');
+    actions.className = 'match-actions';
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'btn primary small';
+    saveBtn.textContent = 'Save';
+    saveBtn.onclick = () => {
+      const scoreInputs = card.querySelectorAll('.match-row input[type=number]');
+      const h = scoreInputs[0].value === '' ? null : parseInt(scoreInputs[0].value, 10);
+      const a = scoreInputs[1].value === '' ? null : parseInt(scoreInputs[1].value, 10);
+      const time = card.querySelector('.fx-time').value || null;
+      const field = card.querySelector('.fx-field').value ? parseInt(card.querySelector('.fx-field').value, 10) : null;
+      saveMatch(m.id, { homeScore: h, awayScore: a, time, field });
+    };
+    actions.appendChild(saveBtn);
+    const rmBtn = document.createElement('button');
+    rmBtn.className = 'btn ghost small';
+    rmBtn.textContent = 'Remove';
+    rmBtn.onclick = () => removeMatch(m.id);
+    actions.appendChild(rmBtn);
+    card.appendChild(actions);
   }
 
   return card;
