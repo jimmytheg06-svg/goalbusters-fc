@@ -334,15 +334,28 @@ function normalize(raw, div) {
   groupLetters(groupCount, div).forEach((L) => {
     const size = Number.isInteger(rawSizes[L]) && rawSizes[L] > 0 ? rawSizes[L] : 0;
     groupSizes[L] = size;
-    const arr = Array.isArray(raw.groups && raw.groups[L]) ? raw.groups[L].slice(0, size) : [];
-    while (arr.length < size) arr.push(null);
+    // Read by index rather than requiring a true array: Firebase RTDB silently turns a
+    // sparsely-filled array (e.g. only slot index 2 written, 0/1 never touched) into a plain
+    // object ({"2": teamId}) instead of an array, which Array.isArray() would miss entirely —
+    // losing an already-drawn team the moment another slot in the same group is filled.
+    const rawGroup = raw.groups && raw.groups[L];
+    const arr = [];
+    for (let i = 0; i < size; i++) {
+      const v = rawGroup ? rawGroup[i] : undefined;
+      arr.push(v == null ? null : v);
+    }
     groups[L] = arr;
   });
   const rawMatches = Array.isArray(raw.matches) ? raw.matches : (raw.matches && typeof raw.matches === 'object' ? Object.values(raw.matches) : []);
   const matches = rawMatches.filter((m) => m && m.group && Number.isInteger(m.homeSlot) && Number.isInteger(m.awaySlot));
   const bracketSize = Number.isInteger(raw.bracketSize) ? raw.bracketSize : 0;
-  const bracketSlots = Array.isArray(raw.bracketSlots) ? raw.bracketSlots.slice(0, bracketSize) : [];
-  while (bracketSlots.length < bracketSize) bracketSlots.push(null);
+  // Same index-based read as groups above, for the same reason: a bracket slot filled
+  // out of order can be stored by Firebase as a sparse object, not a true array.
+  const bracketSlots = [];
+  for (let i = 0; i < bracketSize; i++) {
+    const v = raw.bracketSlots ? raw.bracketSlots[i] : undefined;
+    bracketSlots.push(v == null ? null : v);
+  }
   const bracketScores = (raw.bracketScores && typeof raw.bracketScores === 'object') ? raw.bracketScores : {};
   return { teams, groupCount, groupSizes, groups, matches, bracketSize, bracketSlots, bracketScores };
 }
