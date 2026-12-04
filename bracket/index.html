@@ -649,6 +649,15 @@ function getKnockoutPlan(doc) {
   return null;
 }
 
+// The bracket size that actually governs round math (number of columns, which
+// scores clear downstream, etc). A plan's size wins even if the stored doc hasn't
+// caught up to it yet, so the published format is correct from the first render —
+// no admin click required before clubs can see the shape of the knockout stage.
+function effectiveBracketSize(doc) {
+  const plan = getKnockoutPlan(doc);
+  return plan ? plan.bracketSize : doc.bracketSize;
+}
+
 function computePlanSeeds(doc, plan) {
   const seeds = [];
   plan.pairs.forEach(([g1, r1, g2, r2]) => {
@@ -944,12 +953,14 @@ async function saveMatchScore(round, matchIndex, homeId, awayId, homeScore, away
   const key = 'r' + round + 'm' + matchIndex;
   const bracketScores = { ...doc.bracketScores };
   bracketScores[key] = { homeScore, awayScore, winnerId, time: time || null, field: field || null };
-  clearDownstream(bracketScores, round, matchIndex, doc.bracketSize);
-  const newDoc = { ...doc, bracketScores };
+  const size = effectiveBracketSize(doc);
+  clearDownstream(bracketScores, round, matchIndex, size);
+  const newDoc = { ...doc, bracketScores, bracketSize: size };
   data[active] = newDoc;
   renderMain();
   const updates = { ['bracketScores/' + key]: bracketScores[key] };
-  downstreamKeys(round, matchIndex, doc.bracketSize).forEach((k) => { updates['bracketScores/' + k] = null; });
+  downstreamKeys(round, matchIndex, size).forEach((k) => { updates['bracketScores/' + k] = null; });
+  if (doc.bracketSize !== size) updates.bracketSize = size;
   await patchDivision(active, updates);
 }
 
@@ -960,12 +971,14 @@ async function setWinnerOverride(round, matchIndex, winnerId) {
   const existing = doc.bracketScores[key] || { homeScore: null, awayScore: null, winnerId: null };
   const bracketScores = { ...doc.bracketScores };
   bracketScores[key] = { ...existing, winnerId };
-  clearDownstream(bracketScores, round, matchIndex, doc.bracketSize);
-  const newDoc = { ...doc, bracketScores };
+  const size = effectiveBracketSize(doc);
+  clearDownstream(bracketScores, round, matchIndex, size);
+  const newDoc = { ...doc, bracketScores, bracketSize: size };
   data[active] = newDoc;
   renderMain();
   const updates = { ['bracketScores/' + key]: bracketScores[key] };
-  downstreamKeys(round, matchIndex, doc.bracketSize).forEach((k) => { updates['bracketScores/' + k] = null; });
+  downstreamKeys(round, matchIndex, size).forEach((k) => { updates['bracketScores/' + k] = null; });
+  if (doc.bracketSize !== size) updates.bracketSize = size;
   await patchDivision(active, updates);
 }
 
@@ -1248,17 +1261,18 @@ function renderBracketPanel(el, doc) {
     const needsInit = doc.bracketSize !== plan.bracketSize;
     const note = document.createElement('p');
     note.className = 'muted';
-    note.textContent = plan.bracketSize + '-team knockout bracket, seeded automatically from group standings as each group finishes — no manual draw needed.';
+    note.textContent = plan.bracketSize + '-team knockout bracket, published below so every club can see the format before the draw — seeds itself in from group standings as each group finishes, no manual draw needed.';
     panel.appendChild(note);
     if (editable && needsInit) {
       const initBtn = document.createElement('button');
       initBtn.className = 'btn primary';
-      initBtn.textContent = 'Initialize bracket (' + plan.bracketSize + ' teams)';
+      initBtn.textContent = (doc.bracketSize > 0 ? 'Reset bracket to ' : 'Lock in ') + plan.bracketSize + ' teams';
       initBtn.onclick = () => setBracketSize(plan.bracketSize);
       panel.appendChild(initBtn);
     }
     el.appendChild(panel);
-    if (needsInit) return;
+    // The format below is shown regardless of whether this has been clicked yet —
+    // clubs should see the shape of the knockout stage before anyone's even drawn.
   } else if (editable) {
     const row = document.createElement('div');
     row.className = 'setup-row';
@@ -1276,7 +1290,7 @@ function renderBracketPanel(el, doc) {
     el.appendChild(panel);
   }
 
-  if (doc.bracketSize === 0) {
+  if (!plan && doc.bracketSize === 0) {
     const empty = document.createElement('div');
     empty.className = 'panel';
     empty.innerHTML = '<div class="empty-state">' + (editable ? 'Pick a bracket size above to get started.' : 'The bracket has not been set up yet.') + '</div>';
@@ -1317,7 +1331,7 @@ function renderBracketPanel(el, doc) {
   const cols = document.createElement('div');
   cols.className = 'bracket-cols';
 
-  const rounds = totalRounds(doc.bracketSize);
+  const rounds = totalRounds(effectiveBracketSize(doc));
   const roundNames = (count) => {
     const names = [];
     for (let r = 0; r < count; r++) {
