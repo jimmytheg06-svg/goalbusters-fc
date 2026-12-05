@@ -80,9 +80,14 @@
     max-width: 420px; margin: 0 auto 18px; padding: 14px 16px; border-radius: var(--radius);
     background: var(--surface); border: 1px solid var(--border); text-align: center;
   }
-  .auth-box.signed-in { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
-  .auth-box .who { font-weight: 700; color: var(--gold); font-size: 0.92rem; }
   .auth-box form { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
+  .auth-corner {
+    position: fixed; top: 12px; right: 12px; z-index: 70;
+    display: flex; align-items: center; gap: 8px; padding: 5px 8px 5px 12px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 999px;
+    font-size: 0.78rem; color: var(--steel); box-shadow: var(--shadow);
+  }
+  .auth-corner .btn { padding: 4px 10px; font-size: 0.76rem; }
   .auth-box input {
     padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--navy-dark);
     color: var(--heading); font-size: 0.88rem; width: 160px;
@@ -483,57 +488,45 @@ function renderConnBanner() {
   }
 }
 
-// Mask an email for display -- shown on a page anyone can view (not just admins),
-// so the organizer's address shouldn't be fully readable on screen or in a screenshot.
-function maskEmail(email) {
-  const at = email.indexOf('@');
-  if (at < 1) return email.replace(/./g, '*');
-  const local = email.slice(0, at);
-  const domain = email.slice(at + 1);
-  const maskedLocal = local[0] + '*'.repeat(Math.max(3, local.length - 1));
-  const dot = domain.lastIndexOf('.');
-  const domainName = dot > 0 ? domain.slice(0, dot) : domain;
-  const tld = dot > 0 ? domain.slice(dot) : '';
-  const maskedDomain = (domainName[0] || '') + '*'.repeat(Math.max(3, domainName.length - 1));
-  return maskedLocal + '@' + maskedDomain + tld;
-}
-
 function renderAuthBox() {
   const el = document.getElementById('authBox');
   el.innerHTML = '';
   if (!CONFIGURED) return;
-  const box = document.createElement('div');
-  box.className = 'auth-box' + (currentUser ? ' signed-in' : '');
   if (currentUser) {
-    box.innerHTML = '<span class="who">Signed in as ' + esc(maskEmail(currentUser.email)) + '</span>';
+    // Tucked in a corner, no identity shown -- this page is public, and the edit
+    // controls appearing elsewhere already confirm sign-in worked.
+    const badge = document.createElement('div');
+    badge.className = 'auth-corner';
+    badge.innerHTML = '<span title="Signed in">🔒 Admin</span>';
     const out = document.createElement('button');
     out.className = 'btn ghost small';
     out.textContent = 'Sign out';
     out.onclick = () => auth.signOut();
-    box.appendChild(out);
-  } else {
-    box.innerHTML =
-      '<form id="signInForm">' +
-        '<input type="email" id="authEmail" placeholder="Organizer email" required autocomplete="username">' +
-        '<input type="password" id="authPass" placeholder="Password" required autocomplete="current-password">' +
-        '<button class="btn gold small" type="submit">Sign in to edit</button>' +
-      '</form>' +
-      '<div class="viewonly-pill">👀 Viewing live — sign in to make changes</div>';
-    el.appendChild(box);
-    box.querySelector('#signInForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const email = document.getElementById('authEmail').value.trim();
-      const pass = document.getElementById('authPass').value;
-      try {
-        await auth.signInWithEmailAndPassword(email, pass);
-        showToast('Signed in');
-      } catch (err) {
-        showToast('Sign-in failed — check email/password');
-      }
-    });
+    badge.appendChild(out);
+    el.appendChild(badge);
     return;
   }
+  const box = document.createElement('div');
+  box.className = 'auth-box';
+  box.innerHTML =
+    '<form id="signInForm">' +
+      '<input type="email" id="authEmail" placeholder="Organizer email" required autocomplete="username">' +
+      '<input type="password" id="authPass" placeholder="Password" required autocomplete="current-password">' +
+      '<button class="btn gold small" type="submit">Sign in to edit</button>' +
+    '</form>' +
+    '<div class="viewonly-pill">👀 Viewing live — sign in to make changes</div>';
   el.appendChild(box);
+  box.querySelector('#signInForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = document.getElementById('authEmail').value.trim();
+    const pass = document.getElementById('authPass').value;
+    try {
+      await auth.signInWithEmailAndPassword(email, pass);
+      showToast('Signed in');
+    } catch (err) {
+      showToast('Sign-in failed — check email/password');
+    }
+  });
 }
 
 async function saveDivision(div, doc) {
