@@ -483,6 +483,21 @@ function renderConnBanner() {
   }
 }
 
+// Mask an email for display -- shown on a page anyone can view (not just admins),
+// so the organizer's address shouldn't be fully readable on screen or in a screenshot.
+function maskEmail(email) {
+  const at = email.indexOf('@');
+  if (at < 1) return email.replace(/./g, '*');
+  const local = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  const maskedLocal = local[0] + '*'.repeat(Math.max(3, local.length - 1));
+  const dot = domain.lastIndexOf('.');
+  const domainName = dot > 0 ? domain.slice(0, dot) : domain;
+  const tld = dot > 0 ? domain.slice(dot) : '';
+  const maskedDomain = (domainName[0] || '') + '*'.repeat(Math.max(3, domainName.length - 1));
+  return maskedLocal + '@' + maskedDomain + tld;
+}
+
 function renderAuthBox() {
   const el = document.getElementById('authBox');
   el.innerHTML = '';
@@ -490,7 +505,7 @@ function renderAuthBox() {
   const box = document.createElement('div');
   box.className = 'auth-box' + (currentUser ? ' signed-in' : '');
   if (currentUser) {
-    box.innerHTML = '<span class="who">Signed in as ' + esc(currentUser.email) + '</span>';
+    box.innerHTML = '<span class="who">Signed in as ' + esc(maskEmail(currentUser.email)) + '</span>';
     const out = document.createElement('button');
     out.className = 'btn ghost small';
     out.textContent = 'Sign out';
