@@ -299,22 +299,28 @@ function tickerPlaceholderItem(league) {
 }
 
 // Combines recent results across every league into one shared topbar
-// ticker: recent scores first, then each league's upcoming fixture after
-// (not just as a fallback for a league with no completed games — every
-// league's next match shows, so fans can see what's coming up next too).
+// ticker, alternating scores with upcoming fixtures (rather than every
+// score followed by every "next" fixture) so a visitor who doesn't watch
+// the full 25s scroll loop still sees an upcoming fixture early on —
+// every league's next match shows, not just as a fallback for a league
+// with no completed games.
 function renderTicker(leagueResults) {
-  const items = [];
-
   // Recent completed results across every league, most recent first.
   const allCompleted = leagueResults
     .flatMap(({ league, completed }) => completed.map((result) => ({ league, result })))
     .sort((a, b) => fixtureDateValue(b.result.fixture) - fixtureDateValue(a.result.fixture))
     .slice(0, 8);
-  items.push(...allCompleted.map(({ league, result }) => tickerResultItem(league, result)));
+  const scoreItems = allCompleted.map(({ league, result }) => tickerResultItem(league, result));
 
-  // Upcoming fixtures, one per league, after the recent scores.
-  for (const { league, next } of leagueResults) {
-    items.push(next ? tickerNextItem(league, next) : tickerPlaceholderItem(league));
+  const nextItems = leagueResults.map(({ league, next }) =>
+    next ? tickerNextItem(league, next) : tickerPlaceholderItem(league)
+  );
+
+  const items = [];
+  const maxLen = Math.max(scoreItems.length, nextItems.length);
+  for (let i = 0; i < maxLen; i++) {
+    if (i < scoreItems.length) items.push(scoreItems[i]);
+    if (i < nextItems.length) items.push(nextItems[i]);
   }
 
   if (!items.length) {
