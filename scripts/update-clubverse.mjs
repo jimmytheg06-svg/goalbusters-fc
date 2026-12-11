@@ -129,9 +129,12 @@ async function getTournamentText(page, league) {
   await page.goto(`${league.url}#matches`, { waitUntil: "domcontentloaded" });
 
   // Data loads via a live Firestore listener; wait for it to actually
-  // populate rather than trusting networkidle alone.
+  // populate rather than trusting networkidle alone. ClubVerse renamed
+  // the fixtures tab from "MATCHES" to "FIXTURES" at some point after
+  // Dec 6, 2026 (broke every run after that); check for either so a
+  // future rename back and forth doesn't silently reintroduce this.
   await page.waitForFunction(
-    () => document.body.innerText.includes("MATCHES"),
+    () => /MATCHES|FIXTURES/.test(document.body.innerText),
     { timeout: 20000 }
   );
 
@@ -185,9 +188,12 @@ function parseFixtures(lines) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    const dateMatch = line.match(/^[A-Z]+,\s+([A-Z]{3})\s+(\d{1,2}),\s+(\d{4})$/);
+    // ClubVerse rendered this all-caps ("SUNDAY, DEC 6, 2026") until some
+    // point after Dec 6, 2026, then switched to title case
+    // ("Sunday, Dec 6, 2026"); match case-insensitively and normalize.
+    const dateMatch = line.match(/^[A-Za-z]+,\s+([A-Za-z]{3})\s+(\d{1,2}),\s+(\d{4})$/);
     if (dateMatch) {
-      currentDate = { month: dateMatch[1], day: Number(dateMatch[2]), year: Number(dateMatch[3]) };
+      currentDate = { month: dateMatch[1].toUpperCase(), day: Number(dateMatch[2]), year: Number(dateMatch[3]) };
       continue;
     }
     if (!currentDate) continue;
@@ -240,7 +246,7 @@ function fixtureDateShort(f) {
 // --- Standings -----------------------------------------------------------
 
 function parseStandingsTable(lines) {
-  const idx = lines.indexOf("Standings");
+  const idx = lines.findIndex((l) => l.toUpperCase() === "STANDINGS");
   assert(idx !== -1, '"Standings" section not found');
   // The header row keeps its cells tab-joined on one line by innerText
   // (e.g. "#\tTEAM\tPL\t...\tPTS"), so match by substring, not equality.
