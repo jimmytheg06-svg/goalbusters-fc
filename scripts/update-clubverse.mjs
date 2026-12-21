@@ -129,19 +129,21 @@ async function getTournamentText(page, league) {
   await page.goto(`${league.url}#matches`, { waitUntil: "domcontentloaded" });
 
   // Data loads via a live Firestore listener; wait for it to actually
-  // populate rather than trusting networkidle alone. ClubVerse renamed
-  // the fixtures tab from "MATCHES" to "FIXTURES" at some point after
-  // Dec 6, 2026 (broke every run after that); check for either so a
-  // future rename back and forth doesn't silently reintroduce this.
+  // populate rather than trusting networkidle alone. ClubVerse has
+  // renamed the fixtures tab/heading at least twice now ("MATCHES" ->
+  // "FIXTURES" shortly after Dec 6, 2026, then to a count-based
+  // "Completed 12" style label without either word some time after Dec
+  // 14) — check case-insensitively for "match"/"fixtures" OR for a
+  // "Completed <number>" filter count, since at least one of those has
+  // held across every redesign seen so far, and don't assume casing.
   await page.waitForFunction(
-    () => /MATCHES|FIXTURES/.test(document.body.innerText),
+    () => /Completed\s*\d/.test(document.body.innerText) || /match|fixtures/i.test(document.body.innerText),
     { timeout: 20000 }
   );
 
   const main = page.locator("main").first();
 
-  // The fixture widget defaults to an "Upcoming" filter, which is also
-  // where standings/player-stats/teams live (unaffected by the filter).
+  // The fixture widget defaults to an "Upcoming" filter.
   const defaultText = await main.innerText();
   assert(/goalbuster/i.test(defaultText), `no team matching "GoalBuster" found on ${league.label} page`);
 
@@ -169,7 +171,25 @@ async function getTournamentText(page, league) {
     console.warn(`Could not switch to the "Completed" fixtures filter on ${league.label} — completed results will be skipped.`, err.message);
   }
 
-  return { defaultText, completedText, images };
+  // ClubVerse split the single long tournament page into separate
+  // client-side-routed tabs at some point after Dec 14, 2026 (Matches,
+  // Standings, Bracket, Stats, Teams each now load their own content
+  // into <main> instead of all stacking on one scrollable page) — the
+  // standings table is no longer present on the Matches tab at all, so
+  // it has to be fetched from its own tab.
+  let standingsText = "";
+  try {
+    const standingsTab = page.locator("a, button", { hasText: "Standings" }).first();
+    await standingsTab.scrollIntoViewIfNeeded({ timeout: 10000 });
+    await standingsTab.click({ timeout: 10000 });
+    await page.waitForFunction(() => /standings/i.test(document.body.innerText), { timeout: 10000 });
+    await page.waitForTimeout(800);
+    standingsText = await main.innerText();
+  } catch (err) {
+    console.warn(`Could not open the "Standings" tab on ${league.label} — standings will be skipped.`, err.message);
+  }
+
+  return { defaultText, completedText, standingsText, images };
 }
 
 function splitLines(text) {
@@ -449,9 +469,9 @@ function replaceMarkedInline(html, marker, replacement) {
 
 async function scrapeLeague(context, league) {
   const page = await context.newPage();
-  let defaultText, completedText, images;
+  let defaultText, completedText, standingsText, images;
   try {
-    ({ defaultText, completedText, images } = await getTournamentText(page, league));
+    ({ defaultText, completedText, standingsText, images } = await getTournamentText(page, league));
   } finally {
     await page.close();
   }
@@ -488,7 +508,7 @@ async function scrapeLeague(context, league) {
   const last = completed.length ? completed[completed.length - 1] : null;
   const next = upcoming.length ? upcoming[0] : null;
 
-  const standingsRows = parseStandingsTable(lines).sort((a, b) => a.rank - b.rank);
+  const standingsRows = parseStandingsTable(standingsText ? splitLines(standingsText) : lines).sort((a, b) => a.rank - b.rank);
   const ourStanding = standingsRows.find((r) => isUs(r.team));
   const standingText = ourStanding ? `${ordinal(ourStanding.rank)} in the ${league.division}` : "building our 2026 record";
 
