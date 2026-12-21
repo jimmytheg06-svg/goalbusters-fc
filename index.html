@@ -521,6 +521,13 @@ nav{position:fixed;top:51px;left:0;right:0;width:100%;z-index:600;
   display:block;color:rgba(180,140,20,.28);margin-bottom:8px;}
 .sp-lbl{font-family:'Oswald',sans-serif;font-size:10px;font-weight:300;
   letter-spacing:.2em;text-transform:uppercase;color:rgba(140,110,20,.4);}
+.sp-slot--filled{border-style:solid;border-color:rgba(180,140,20,.22);display:flex;flex-direction:column;
+  align-items:center;gap:14px;cursor:default;}
+.sp-slot--filled:hover{background:var(--white);}
+.sp-slot-logo{width:84px;height:84px;border-radius:50%;object-fit:cover;
+  border:2px solid rgba(180,140,20,.3);box-shadow:0 6px 16px rgba(60,45,10,.12);}
+.sp-slot-name{font-family:'Oswald',sans-serif;font-size:13px;font-weight:600;
+  letter-spacing:.04em;color:var(--ink);text-align:center;}
 
 /* ─── JOIN / CONTACT ─── */
 .join-split{display:grid;grid-template-columns:1fr 1fr;min-height:640px;}
@@ -1451,10 +1458,10 @@ footer{background:#040404;padding:68px 52px 34px;border-top:1px solid var(--line
       </div>
       <div class="sp-icon"><img src="https://res.cloudinary.com/dlm10vyhl/image/upload/v1779143164/URBAN_j4hgbx.jpg" alt="Urban Infraconstruction" style="height:100px;width:auto;border-radius:8px;"></div>
     </div>
-    <div style="margin:28px 0 14px;"><div class="sec-lbl dk" style="font-size:9px;">Community Supporters</div></div>
+    <div style="margin:28px 0 14px;"><div class="sec-lbl dk" style="font-size:9px;">Community Sponsors</div></div>
     <div class="sp-grid">
-      <div class="sp-slot"><span class="sp-plus">+</span><span class="sp-lbl">Your Business Here</span></div>
-      <div class="sp-slot"><span class="sp-plus">+</span><span class="sp-lbl">Your Business Here</span></div>
+      <div class="sp-slot sp-slot--filled"><img class="sp-slot-logo" src="sponsor-bagaicha.jpg" alt="Bagaicha"><span class="sp-slot-name">Bagaicha</span></div>
+      <div class="sp-slot sp-slot--filled"><img class="sp-slot-logo" src="sponsor-momo-pasa.jpg" alt="Momo Pasa"><span class="sp-slot-name">Momo Pasa</span></div>
       <div class="sp-slot"><span class="sp-plus">+</span><span class="sp-lbl">Your Business Here</span></div>
     </div>
     <p style="font-family:'Crimson Pro',serif;font-size:14px;color:#8a7a60;font-style:italic;margin-top:24px;text-align:center;">Want to support GoalBuster FC? <a href="#join" style="color:var(--gold-d);text-decoration:none;font-weight:600;">Reach out and let's talk →</a></p>
